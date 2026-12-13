@@ -180,7 +180,7 @@ Rectangle {
 
     Rectangle {
         id: syncBar
-        anchors.bottom: syncBar.top
+        anchors.bottom: footer.top
         width: parent.width
         height: root.syncProgress && root.syncProgress.active ? syncCol.implicitHeight + 18 : 0
         visible: height > 0
