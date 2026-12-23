@@ -417,6 +417,14 @@ impl Store {
         Ok(self.secrets.lock().query_row("SELECT value FROM secrets WHERE key=?1", [key], |r| r.get(0)).optional()?)
     }
 
+    /// Save the password an account logs in with. A Google sign-in left from an earlier setup
+    /// (`oauth:<email>`) is removed: the engine prefers it over the password, so the new password
+    /// would otherwise never be used.
+    pub fn save_password_login(&self, email: &str, password: &str) -> CoreResult<()> {
+        self.set_secret(&format!("password:{email}"), password)?;
+        self.delete_secret(&format!("oauth:{email}"))
+    }
+
     pub fn delete_secret(&self, key: &str) -> CoreResult<()> {
         self.secrets.lock().execute("DELETE FROM secrets WHERE key=?1", [key])?;
         Ok(())
@@ -1820,6 +1828,15 @@ mod tests {
         assert_eq!(s.setting("themeMode").unwrap(), Some(json!("dark")));
         s.set_secret("password:a", "pw").unwrap();
         assert_eq!(s.secret("password:a").unwrap().as_deref(), Some("pw"));
+    }
+
+    #[test]
+    fn password_login_replaces_an_old_google_sign_in() {
+        let s = Store::in_memory().unwrap();
+        s.set_secret("oauth:a@gmail.com", "refresh").unwrap();
+        s.save_password_login("a@gmail.com", "app-password").unwrap();
+        assert_eq!(s.secret("password:a@gmail.com").unwrap().as_deref(), Some("app-password"));
+        assert_eq!(s.secret("oauth:a@gmail.com").unwrap(), None);
     }
 
     #[test]

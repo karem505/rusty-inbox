@@ -305,7 +305,7 @@ pub async fn add_account(req: Value) -> Result<String, String> {
     };
     let store = core().store();
     store.upsert_account(&account).map_err(|e| e.to_string())?;
-    store.set_secret(&format!("password:{email}"), &password).map_err(|e| e.to_string())?;
+    store.save_password_login(&email, &password).map_err(|e| e.to_string())?;
     sync_now();
     Ok(email)
 }
