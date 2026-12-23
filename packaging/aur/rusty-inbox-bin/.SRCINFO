@@ -1,6 +1,6 @@
 pkgbase = rusty-inbox-bin
 	pkgdesc = Fast native email client: Rust IMAP/SMTP engine, Qt 6 QML interface (prebuilt binary)
-	pkgver = 0.2.2
+	pkgver = 0.2.3
 	pkgrel = 1
 	url = https://github.com/karem505/rusty-inbox
 	arch = x86_64
@@ -18,9 +18,9 @@ pkgbase = rusty-inbox-bin
 	conflicts = rusty-inbox
 	options = !strip
 	options = !debug
-	source_x86_64 = rusty-inbox-0.2.2-linux-x86_64.tar.gz::https://github.com/karem505/rusty-inbox/releases/download/v0.2.2/rusty-inbox-0.2.2-linux-x86_64.tar.gz
-	sha256sums_x86_64 = a75469e12c16dcc96a6f5d9779767b0cb3dd0b3e1c8d1ca31cf6f33c4d973766
-	source_aarch64 = rusty-inbox-0.2.2-linux-aarch64.tar.gz::https://github.com/karem505/rusty-inbox/releases/download/v0.2.2/rusty-inbox-0.2.2-linux-aarch64.tar.gz
-	sha256sums_aarch64 = 744a1f49ba15c8542bb8aaa0d0923a585ef83002aea2cc7a4b7af718b0ea022f
+	source_x86_64 = rusty-inbox-0.2.3-linux-x86_64.tar.gz::https://github.com/karem505/rusty-inbox/releases/download/v0.2.3/rusty-inbox-0.2.3-linux-x86_64.tar.gz
+	sha256sums_x86_64 = e83b172145b968f92bb7de227225e9a9e6b03d064dcba7344bc082b59b227b5a
+	source_aarch64 = rusty-inbox-0.2.3-linux-aarch64.tar.gz::https://github.com/karem505/rusty-inbox/releases/download/v0.2.3/rusty-inbox-0.2.3-linux-aarch64.tar.gz
+	sha256sums_aarch64 = 493fce5288e3a588c71e971cc0700d65710b3750fd9f14daed521fcc59ce6943
 
 pkgname = rusty-inbox-bin
