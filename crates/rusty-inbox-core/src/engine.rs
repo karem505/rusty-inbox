@@ -465,6 +465,89 @@ impl Engine {
         Ok(target)
     }
 
+    /// The message as RFC 822 bytes: the original from the server when it is reachable, otherwise
+    /// rebuilt from the local copy. The flag says it was rebuilt.
+    pub async fn raw_message_bytes(&self, message_id: i64) -> anyhow::Result<(Vec<u8>, bool)> {
+        let store = &self.inner.store;
+        let (_, m) = store.message(message_id)?.ok_or_else(|| anyhow::anyhow!("message {message_id} not found"))?;
+        if self.inner.cfg.network {
+            if let Ok(Some((acc, path, uid))) = store.message_location(message_id) {
+                if let Some(mut c) = self.connect(&acc).await {
+                    let raw = c.fetch_full(&path, uid).await;
+                    self.release(c).await;
+                    if let Ok(Some(bytes)) = raw {
+                        return Ok((bytes, false));
+                    }
+                }
+            }
+        }
+        Ok((crate::export::synthesize_eml(&m), true))
+    }
+
+    /// Export one message as an `.eml` file (`dest` is a file path or an existing folder).
+    pub async fn export_message_eml(&self, message_id: i64, dest: &Path) -> anyhow::Result<crate::export::Exported> {
+        let (_, m) =
+            self.inner.store.message(message_id)?.ok_or_else(|| anyhow::anyhow!("message {message_id} not found"))?;
+        let (bytes, rebuilt) = self.raw_message_bytes(message_id).await?;
+        let path = crate::export::target_path(dest, &m.subject, ".eml", "message");
+        crate::export::write_atomic(&path, |f| Ok(std::io::Write::write_all(f, &bytes)?))?;
+        Ok(crate::export::Exported { path, messages: 1, rebuilt: rebuilt as usize })
+    }
+
+    /// Export a whole thread as a ZIP of numbered `.eml` files. Fails (and writes nothing) if a
+    /// message of the thread cannot be read.
+    pub async fn export_thread_zip(&self, thread_id: i64, dest: &Path) -> anyhow::Result<crate::export::Exported> {
+        let messages = self.inner.store.thread_messages(thread_id)?;
+        if messages.is_empty() {
+            anyhow::bail!("no messages in thread {thread_id}");
+        }
+        let mut files = Vec::with_capacity(messages.len());
+        let mut rebuilt = 0;
+        for (i, m) in messages.iter().enumerate() {
+            let (bytes, r) = self.raw_message_bytes(m.id).await?;
+            rebuilt += r as usize;
+            let stem = safe_file_name(&m.subject);
+            let stem = if m.subject.trim().is_empty() || stem == "attachment" { "message".to_string() } else { stem };
+            let stem: String = stem.chars().take(80).collect();
+            files.push((format!("{:03}_{stem}.eml", i + 1), bytes));
+        }
+        let path = crate::export::target_path(dest, &messages[0].subject, ".zip", "thread");
+        crate::export::write_atomic(&path, |f| {
+            let mut zip = zip::ZipWriter::new(f);
+            let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            for (name, bytes) in &files {
+                zip.start_file(name.as_str(), options)?;
+                std::io::Write::write_all(&mut zip, bytes)?;
+            }
+            zip.finish()?;
+            Ok(())
+        })?;
+        Ok(crate::export::Exported { path, messages: files.len(), rebuilt })
+    }
+
+    /// Export a whole thread as one mboxrd file. Fails (and writes nothing) if a message cannot be read.
+    pub async fn export_thread_mbox(&self, thread_id: i64, dest: &Path) -> anyhow::Result<crate::export::Exported> {
+        let messages = self.inner.store.thread_messages(thread_id)?;
+        if messages.is_empty() {
+            anyhow::bail!("no messages in thread {thread_id}");
+        }
+        let mut records = Vec::with_capacity(messages.len());
+        let mut rebuilt = 0;
+        for m in &messages {
+            let (bytes, r) = self.raw_message_bytes(m.id).await?;
+            rebuilt += r as usize;
+            records.push(crate::export::mbox_record(&m.from_addr, m.date_ms, &bytes));
+        }
+        let path = crate::export::target_path(dest, &messages[0].subject, ".mbox", "thread");
+        crate::export::write_atomic(&path, |f| {
+            for r in &records {
+                std::io::Write::write_all(f, r)?;
+            }
+            Ok(())
+        })?;
+        Ok(crate::export::Exported { path, messages: records.len(), rebuilt })
+    }
+
     // ---------------------------------------------------------------------------------------
     // composing and sending
     // ---------------------------------------------------------------------------------------
@@ -949,7 +1032,7 @@ fn split_ext(name: &str) -> (&str, &str) {
 }
 
 /// `dir/name`, or `dir/name (1).ext`, `dir/name (2).ext`… when that file exists already.
-fn unique_path(dir: &Path, name: &str) -> PathBuf {
+pub(crate) fn unique_path(dir: &Path, name: &str) -> PathBuf {
     let first = dir.join(name);
     if !first.exists() {
         return first;
@@ -1164,5 +1247,40 @@ mod tests {
         assert!(has_cid_refs(r#"<img src="cid:logo">"#));
         assert!(has_cid_refs("background:url(cid:x)"));
         assert!(!has_cid_refs("<p>no images</p>"));
+    }
+
+    #[tokio::test]
+    async fn export_message_thread_zip_and_mbox() {
+        let (e, _dir, ids) = engine();
+        let s = e.store();
+        let thread_id = ids[0];
+        let msgs = s.thread_messages(thread_id).unwrap();
+        let out = tempfile::tempdir().unwrap();
+
+        let r = e.export_message_eml(msgs[0].id, out.path()).await.unwrap();
+        assert_eq!((r.messages, r.rebuilt), (1, 1));
+        assert_eq!(r.path.parent().unwrap(), out.path());
+        let eml = std::fs::read_to_string(&r.path).unwrap();
+        assert!(eml.contains(&format!("Subject: {}\r\n", msgs[0].subject)));
+        assert!(eml.contains(&format!("From: <{}>", msgs[0].from_addr)));
+        // a second export never replaces the first
+        let r2 = e.export_message_eml(msgs[0].id, out.path()).await.unwrap();
+        assert_ne!(r.path, r2.path);
+
+        let z = e.export_thread_zip(thread_id, &out.path().join("t.zip")).await.unwrap();
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(&z.path).unwrap()).unwrap();
+        assert_eq!(archive.len(), msgs.len());
+        assert!(archive.by_index(0).unwrap().name().ends_with(".eml"));
+
+        let m = e.export_thread_mbox(thread_id, &out.path().join("t.mbox")).await.unwrap();
+        let text = std::fs::read_to_string(&m.path).unwrap();
+        assert!(text.starts_with("From sender"));
+        assert_eq!(text.matches("\nFrom ").count() + 1, msgs.len());
+        assert!(!out.path().join("t.mbox.part").exists());
+
+        // a message that is gone fails the export instead of being skipped
+        assert!(e.export_message_eml(9_999_999, out.path()).await.is_err());
+        assert!(e.export_thread_mbox(9_999_999, &out.path().join("x.mbox")).await.is_err());
+        assert!(!out.path().join("x.mbox").exists());
     }
 }

@@ -11,6 +11,7 @@ pub mod ai_store;
 pub mod ai_support;
 pub mod compose;
 pub mod engine;
+pub mod export;
 pub mod mail;
 pub mod search;
 pub mod store;

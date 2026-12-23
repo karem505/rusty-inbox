@@ -28,6 +28,7 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 futures = "0.3"
 regex = "1"
 base64 = "0.22"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 uuid = { version = "1", features = ["v4"] }
 percent-encoding = "2"
 # Thunderbird import: NSS key4.db / logins.json decryption
