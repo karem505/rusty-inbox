@@ -9,7 +9,7 @@ import re
 import sys
 from pathlib import Path
 
-ANCHOR = re.compile(r"^\s*anchors\.\w+\s*:\s*([A-Za-z_]\w*)\.\w+")
+ANCHOR = re.compile(r"^\s*anchors\.(?:\w+\s*:\s*([A-Za-z_]\w*)\.\w+|(?:fill|centerIn)\s*:\s*([A-Za-z_]\w*)\s*;?\s*$)")
 ID = re.compile(r"^\s*id\s*:\s*([A-Za-z_]\w*)\s*;?\s*$")
 ID_INLINE = re.compile(r"(?:^|[{;])\s*id\s*:\s*([A-Za-z_]\w*)\s*(?=[;}]|$)")
 
@@ -39,7 +39,7 @@ def check(path: Path) -> list[str]:
             top["ids"].add(m.group(1))
         a = ANCHOR.match(line)
         if a:
-            top["anchors"].append((n + 1, a.group(1)))
+            top["anchors"].append((n + 1, a.group(1) or a.group(2)))
     blocks.extend(stack)
     errors = []
     for b in blocks:

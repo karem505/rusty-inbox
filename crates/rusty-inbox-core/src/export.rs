@@ -53,10 +53,12 @@ fn addr(a: &str) -> String {
 
 fn display_name(n: &str) -> String {
     let v = header_value(n);
-    if v.starts_with("=?") {
-        v
-    } else {
+    // only a name that really needed encoding is written as encoded words; an ASCII name that
+    // merely looks like one (`=?x <a@b>`) is quoted like any other
+    if n.is_ascii() {
         format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\""))
+    } else {
+        v
     }
 }
 
@@ -120,11 +122,16 @@ pub fn synthesize_eml(m: &MessageRow) -> Vec<u8> {
 pub fn mbox_escape(raw: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(raw.len() + 16);
     for line in raw.split_inclusive(|&b| b == b'\n') {
+        // mbox files use bare LF: CRLF from the server or the rebuilt message is normalised
+        let line = match line.strip_suffix(b"\r\n") {
+            Some(body) => [body, b"\n"].concat(),
+            None => line.to_vec(),
+        };
         let rest = line.iter().position(|&b| b != b'>').map(|i| &line[i..]).unwrap_or(&[]);
         if rest.starts_with(b"From ") {
             out.push(b'>');
         }
-        out.extend_from_slice(line);
+        out.extend_from_slice(&line);
     }
     if !out.ends_with(b"\n") {
         out.push(b'\n');
@@ -192,7 +199,7 @@ mod tests {
             subject: "Hi\r\nBcc: evil@example.com".into(),
             from_name: Some("Zoë \"Z\"\r\nX-Evil: 1".into()),
             from_addr: "z@example.org".into(),
-            to: json!([{"name": "A, B", "address": "a@example.com"}]),
+            to: json!([{"name": "A, B", "mailbox": "a@example.com"}, {"name": "=?x <evil@example.com>,", "mailbox": "b@example.com"}]),
             cc: json!([]),
             bcc: json!([]),
             reply_to: json!([]),
@@ -225,7 +232,8 @@ mod tests {
         }
         assert!(head.contains("Subject: Hi  Bcc: evil@example.com"));
         assert!(head.contains("Content-Transfer-Encoding: base64"));
-        assert!(head.contains("To: =?utf-8?B?") || head.contains("To: \"A, B\" <a@example.com>"));
+        // the store's recipient shape is {name, mailbox}; a name that looks like an encoded word is quoted
+        assert!(head.contains("To: \"A, B\" <a@example.com>, \"=?x <evil@example.com>,\" <b@example.com>"), "{head}");
         let joined: String = body.lines().collect();
         let dec = base64::engine::general_purpose::STANDARD.decode(joined).unwrap();
         assert_eq!(String::from_utf8(dec).unwrap(), "From me\nhello ünï");
@@ -235,6 +243,8 @@ mod tests {
     fn mboxrd_escapes_from_lines() {
         let out = mbox_escape(b"a\nFrom x\n>From y\n>>From z\nFromage\nlast");
         assert_eq!(out, b"a\n>From x\n>>From y\n>>>From z\nFromage\nlast\n".to_vec());
+        // CRLF becomes LF, and CRLF "From " lines are escaped too
+        assert_eq!(mbox_escape(b"a\r\nFrom x\r\n"), b"a\n>From x\n".to_vec());
         let rec = String::from_utf8(mbox_record("a@b.c\n", 0, b"Subject: s\n\nFrom here\n")).unwrap();
         assert!(rec.starts_with("From a@b.c Thu Jan  1 00:00:00 1970\n"));
         assert!(rec.contains("\n>From here\n") && rec.ends_with("\n\n"));
